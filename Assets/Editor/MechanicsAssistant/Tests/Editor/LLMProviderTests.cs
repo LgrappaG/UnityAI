@@ -67,4 +67,44 @@ namespace MechanicsAssistant.Tests.Editor
             Assert.AreEqual("gpt-4o", _provider.GetCurrentModel());
         }
     }
+
+    [TestFixture]
+    public class AnthropicProviderTests
+    {
+        private AnthropicProvider _provider;
+
+        [SetUp]
+        public void Setup()
+        {
+            // Use test API key for unit tests
+            _provider = new AnthropicProvider("test-key-anthropic");
+        }
+
+        [Test]
+        public void ProviderName_ReturnsAnthropic()
+        {
+            Assert.AreEqual("Anthropic", _provider.ProviderName);
+        }
+
+        [Test]
+        public void GetAvailableModels_ReturnsList()
+        {
+            var models = _provider.GetAvailableModels();
+            Assert.IsNotNull(models);
+            Assert.Contains("claude-3-5-sonnet-20241022", models);
+        }
+
+        [Test]
+        public void SetModel_UpdatesCurrentModel()
+        {
+            _provider.SetModel("claude-opus-4-1-20250805");
+            Assert.AreEqual("claude-opus-4-1-20250805", _provider.GetCurrentModel());
+        }
+
+        [Test]
+        public void GetCurrentModel_ReturnsDefaultInitially()
+        {
+            Assert.AreEqual("claude-3-5-sonnet-20241022", _provider.GetCurrentModel());
+        }
+    }
 }
