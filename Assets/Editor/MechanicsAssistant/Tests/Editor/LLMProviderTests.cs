@@ -106,5 +106,29 @@ namespace MechanicsAssistant.Tests.Editor
         {
             Assert.AreEqual("claude-3-5-sonnet-20241022", _provider.GetCurrentModel());
         }
+
+        [Test]
+        public void ValidateConnectionAsync_ReturnsTrueWithValidKey()
+        {
+            var result = _provider.ValidateConnectionAsync().Result;
+            Assert.IsTrue(result);
+        }
+
+        [Test]
+        public void ValidateConnectionAsync_ReturnsFalseWithEmptyKey()
+        {
+            var provider = new AnthropicProvider("");
+            var result = provider.ValidateConnectionAsync().Result;
+            Assert.IsFalse(result);
+        }
+
+        [Test]
+        public void SetModel_IgnoresInvalidModel()
+        {
+            _provider.SetModel("claude-3-5-sonnet-20241022");
+            _provider.SetModel("invalid-model-xyz");
+            // Current model should still be claude-3-5-sonnet-20241022
+            Assert.AreEqual("claude-3-5-sonnet-20241022", _provider.GetCurrentModel());
+        }
     }
 }
