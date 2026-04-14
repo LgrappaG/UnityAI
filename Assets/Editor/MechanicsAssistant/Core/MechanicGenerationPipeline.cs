@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEditor;
+using MechanicsAssistant.Hooks;
 
 namespace MechanicsAssistant.Core
 {
@@ -50,8 +51,10 @@ namespace MechanicsAssistant.Core
         private readonly ILLMProvider _llmProvider;
         private readonly ApiKeyManager _apiKeyManager;
         private readonly UndoManager _undoManager;
+        private readonly IHookRegistry _hookRegistry;
+        private readonly DateTime _generationStartTime;
 
-        public MechanicGenerationPipeline(ILLMProvider llmProvider, ApiKeyManager apiKeyManager, UndoManager undoManager)
+        public MechanicGenerationPipeline(ILLMProvider llmProvider, ApiKeyManager apiKeyManager, UndoManager undoManager, IHookRegistry hookRegistry = null)
         {
             if (llmProvider == null)
                 throw new ArgumentNullException(nameof(llmProvider), "LLM provider cannot be null");
@@ -63,6 +66,8 @@ namespace MechanicsAssistant.Core
             _llmProvider = llmProvider;
             _apiKeyManager = apiKeyManager;
             _undoManager = undoManager;
+            _hookRegistry = hookRegistry ?? new HookRegistry();  // Default to empty registry if null
+            _generationStartTime = DateTime.UtcNow;
         }
 
         /// <summary>
@@ -90,6 +95,15 @@ namespace MechanicsAssistant.Core
                     return result;
                 }
 
+                // HOOK: Pre-Generation (can reject early)
+                if (!await FirePreGenerationHooks(selectedObjects, userPrompt))
+                {
+                    result.ResultStatus = GenerationResult.Status.Failed;
+                    result.ErrorMessage = "Generation rejected by hook";
+                    Debug.LogError("[Pipeline] Generation rejected by pre-generation hook");
+                    return result;
+                }
+
                 // Step 2: Retrieve API key
                 string apiKey = _apiKeyManager.GetApiKey();
                 if (string.IsNullOrWhiteSpace(apiKey))
@@ -100,9 +114,12 @@ namespace MechanicsAssistant.Core
                     return result;
                 }
 
-                // Step 3: Execute PRE-HOOK (context loading) - simulated here, actual Workflows-Agents would handle
-                Debug.Log("[Pipeline] Step 3: PRE-HOOK execution (context loading)");
+                // Step 3: Build context (PRE-HOOK integration point)
+                Debug.Log("[Pipeline] Step 3: Building context...");
                 var context = BuildContextFromObjects(selectedObjects, additionalContext);
+
+                // HOOK: Pre-Context (can modify context)
+                context = await FirePreContextHooks(selectedObjects, userPrompt, context);
 
                 // Step 4: Build enriched prompt
                 string enrichedPrompt = BuildEnrichedPrompt(userPrompt, context);
@@ -144,6 +161,9 @@ namespace MechanicsAssistant.Core
                 result.GeneratedCode = code;
                 Debug.Log("[Pipeline] Step 6: Code extracted from markdown");
 
+                // HOOK: Post-Code-Extraction
+                await FirePostCodeExtractionHooks(code, llmResponse);
+
                 // Step 7: Validate code syntax
                 var validationResult = CodeValidator.Validate(code);
                 if (!validationResult.IsValid)
@@ -155,6 +175,9 @@ namespace MechanicsAssistant.Core
                 }
 
                 Debug.Log("[Pipeline] Step 7: Code syntax validated");
+
+                // HOOK: Post-Validation
+                await FirePostValidationHooks(code, true, "");
 
                 // Step 8: Extract and resolve class name
                 string className = CodeNamer.ExtractClassName(code);
@@ -172,6 +195,9 @@ namespace MechanicsAssistant.Core
                 var detectedCategory = CategoryDetector.DetectCategory(code);
                 string categoryName = CategoryDetector.GetCategoryFolder(detectedCategory);
                 Debug.Log($"[Pipeline] Step 9: Category detected: {categoryName}");
+
+                // HOOK: Post-Category
+                await FirePostCategoryHooks(categoryName, code, className);
 
                 // Step 10: Save to disk
                 string scriptPath = CodeSaver.SaveCode(className, code, categoryName);
@@ -208,6 +234,16 @@ namespace MechanicsAssistant.Core
 
                 Debug.Log("[Pipeline] Step 11: Compilation successful");
 
+                // HOOK: Pre-Attachment (can reject before mutation)
+                if (!await FirePreAttachmentHooks(selectedObjects, scriptType, className, scriptPath))
+                {
+                    result.ResultStatus = GenerationResult.Status.Failed;
+                    result.ErrorMessage = "Attachment rejected by hook";
+                    Debug.LogError("[Pipeline] Attachment rejected by pre-attachment hook");
+                    CodeSaver.DeleteCode(scriptPath);
+                    return result;
+                }
+
                 // Step 12: Attach to GameObjects & report results
                 Debug.Log("[Pipeline] Step 12: Attaching to GameObjects...");
                 result.AttachResults = AttachToGameObjects(selectedObjects, scriptType, className);
@@ -233,6 +269,9 @@ namespace MechanicsAssistant.Core
                     // Rollback: delete the saved file
                     CodeSaver.DeleteCode(scriptPath);
                 }
+
+                // HOOK: Post-Complete (final cleanup/logging/integration)
+                await FirePostCompleteHooks(result);
 
                 return result;
             }
@@ -265,6 +304,205 @@ namespace MechanicsAssistant.Core
             }
 
             return true;
+        }
+
+        // ===== HOOK FIRING INFRASTRUCTURE =====
+
+        /// <summary>
+        /// Fire PRE-GENERATION hook - allow early rejection of generation
+        /// </summary>
+        private async Task<bool> FirePreGenerationHooks(List<GameObject> targets, string prompt)
+        {
+            var context = new PreGenerationContext(targets, prompt);
+
+            foreach (var hook in _hookRegistry.GetAll())
+            {
+                try
+                {
+                    var result = await hook.OnPreGeneration(context);
+                    if (!result.Success)
+                    {
+                        Debug.LogError($"[Hooks] Hook '{hook.HookName}' rejected generation: {result.ErrorMessage}");
+                        return false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[Hooks] Hook '{hook.HookName}' threw exception during OnPreGeneration: {ex.Message}");
+                    // Continue to next hook - don't crash pipeline
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Fire PRE-CONTEXT hook - allow context injection/modification
+        /// </summary>
+        private async Task<Dictionary<string, object>> FirePreContextHooks(List<GameObject> targets, string prompt, Dictionary<string, object> context)
+        {
+            var hookContext = new PreContextContext(targets, prompt, context);
+
+            foreach (var hook in _hookRegistry.GetAll())
+            {
+                try
+                {
+                    var result = await hook.OnPreContext(hookContext);
+                    if (result.Success && result.Value != null)
+                    {
+                        context = result.Value;
+                        Debug.Log($"[Hooks] Hook '{hook.HookName}' modified context");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[Hooks] Hook '{hook.HookName}' threw exception during OnPreContext: {ex.Message}");
+                }
+            }
+
+            return context;
+        }
+
+        /// <summary>
+        /// Fire POST-CODE-EXTRACTION hook - react to extracted code
+        /// </summary>
+        private async Task FirePostCodeExtractionHooks(string code, string llmResponse)
+        {
+            var context = new PostCodeContext(code, llmResponse, _llmProvider.GetType().Name);
+
+            foreach (var hook in _hookRegistry.GetAll())
+            {
+                try
+                {
+                    var result = await hook.OnPostCodeExtraction(context);
+                    if (!result.Success)
+                    {
+                        Debug.LogWarning($"[Hooks] Hook '{hook.HookName}' reported issue with extracted code: {result.ErrorMessage}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[Hooks] Hook '{hook.HookName}' threw exception during OnPostCodeExtraction: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Fire POST-VALIDATION hook - react to code validation results
+        /// </summary>
+        private async Task FirePostValidationHooks(string code, bool isValid, string errors)
+        {
+            var context = new PostValidationContext(code, isValid, errors);
+
+            foreach (var hook in _hookRegistry.GetAll())
+            {
+                try
+                {
+                    var result = await hook.OnPostValidation(context);
+                    if (!result.Success)
+                    {
+                        Debug.LogWarning($"[Hooks] Hook '{hook.HookName}' validation check failed: {result.ErrorMessage}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[Hooks] Hook '{hook.HookName}' threw exception during OnPostValidation: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Fire POST-CATEGORY hook - react to category detection
+        /// </summary>
+        private async Task FirePostCategoryHooks(string category, string code, string className)
+        {
+            var context = new PostCategoryContext(category, code, className);
+
+            foreach (var hook in _hookRegistry.GetAll())
+            {
+                try
+                {
+                    var result = await hook.OnPostCategory(context);
+                    if (!result.Success)
+                    {
+                        Debug.LogWarning($"[Hooks] Hook '{hook.HookName}' category check failed: {result.ErrorMessage}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[Hooks] Hook '{hook.HookName}' threw exception during OnPostCategory: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Fire PRE-ATTACHMENT hook - final validation before attaching script
+        /// </summary>
+        private async Task<bool> FirePreAttachmentHooks(List<GameObject> targets, Type scriptType, string className, string scriptPath)
+        {
+            var context = new PreAttachmentContext(targets, scriptType, scriptPath, className);
+
+            foreach (var hook in _hookRegistry.GetAll())
+            {
+                try
+                {
+                    var result = await hook.OnPreAttachment(context);
+                    if (!result.Success)
+                    {
+                        Debug.LogError($"[Hooks] Hook '{hook.HookName}' rejected attachment: {result.ErrorMessage}");
+                        return false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[Hooks] Hook '{hook.HookName}' threw exception during OnPreAttachment: {ex.Message}");
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Fire POST-COMPLETE hook - final completion hook for logging/cleanup/integration
+        /// </summary>
+        private async Task FirePostCompleteHooks(GenerationResult result)
+        {
+            var duration = DateTime.UtcNow - _generationStartTime;
+            int successCount = result.AttachResults?.Count(ar => ar.Success) ?? 0;
+            int totalCount = result.AttachResults?.Count ?? 0;
+
+            var status = result.ResultStatus switch
+            {
+                GenerationResult.Status.Success => PostCompleteContext.CompletionStatus.Success,
+                GenerationResult.Status.PartialSuccess => PostCompleteContext.CompletionStatus.PartialSuccess,
+                _ => PostCompleteContext.CompletionStatus.Failed
+            };
+
+            var context = new PostCompleteContext(
+                status,
+                result.ClassName,
+                result.ScriptPath,
+                successCount,
+                totalCount,
+                result.ErrorMessage,
+                duration
+            );
+
+            foreach (var hook in _hookRegistry.GetAll())
+            {
+                try
+                {
+                    var hookResult = await hook.OnPostComplete(context);
+                    if (!hookResult.Success)
+                    {
+                        Debug.LogWarning($"[Hooks] Hook '{hook.HookName}' post-complete check failed: {hookResult.ErrorMessage}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogError($"[Hooks] Hook '{hook.HookName}' threw exception during OnPostComplete: {ex.Message}");
+                }
+            }
         }
 
         /// <summary>
