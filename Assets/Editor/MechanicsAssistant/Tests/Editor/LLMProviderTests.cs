@@ -131,4 +131,45 @@ namespace MechanicsAssistant.Tests.Editor
             Assert.AreEqual("claude-3-5-sonnet-20241022", _provider.GetCurrentModel());
         }
     }
+
+    [TestFixture]
+    public class ProviderFactoryTests
+    {
+        [Test]
+        public void CreateProvider_WithOpenAI_ReturnsOpenAIProvider()
+        {
+            var provider = ProviderFactory.CreateProvider("OpenAI", "test-key");
+            Assert.IsInstanceOf<OpenAIProvider>(provider);
+        }
+
+        [Test]
+        public void CreateProvider_WithAnthropic_ReturnsAnthropicProvider()
+        {
+            var provider = ProviderFactory.CreateProvider("Anthropic", "test-key");
+            Assert.IsInstanceOf<AnthropicProvider>(provider);
+        }
+
+        [Test]
+        public void CreateProvider_WithInvalidProvider_ThrowsException()
+        {
+            Assert.Throws<ArgumentException>(() =>
+                ProviderFactory.CreateProvider("Unknown", "test-key"));
+        }
+
+        [Test]
+        public void CreateProvider_WithEmptyKey_ThrowsException()
+        {
+            Assert.Throws<ArgumentException>(() =>
+                ProviderFactory.CreateProvider("OpenAI", ""));
+        }
+
+        [Test]
+        public void GetAvailableProviders_ReturnsArray()
+        {
+            var providers = ProviderFactory.GetAvailableProviders();
+            Assert.AreEqual(2, providers.Length);
+            Assert.Contains("OpenAI", providers);
+            Assert.Contains("Anthropic", providers);
+        }
+    }
 }
