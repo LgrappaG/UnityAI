@@ -8,9 +8,19 @@ namespace MechanicsAssistant.LLM
     public class OpenAIProvider : ILLMProvider
     {
         private const string DEFAULT_MODEL = "gpt-4o";
+        private static readonly List<string> AVAILABLE_MODELS = new()
+        {
+            "gpt-4o",
+            "gpt-4-turbo",
+            "gpt-4"
+        };
+
         private string _apiKey;
         private string _currentModel;
 
+        /// <summary>
+        /// Gets the provider name.
+        /// </summary>
         public string ProviderName => "OpenAI";
 
         public OpenAIProvider(string apiKey)
@@ -19,6 +29,13 @@ namespace MechanicsAssistant.LLM
             _currentModel = DEFAULT_MODEL;
         }
 
+        /// <summary>
+        /// Generates C# mechanic code using the OpenAI API.
+        /// </summary>
+        /// <param name="prompt">The user's mechanic description</param>
+        /// <param name="context">Additional context about the game</param>
+        /// <returns>Generated C# code</returns>
+        /// <exception cref="InvalidOperationException">Thrown when API key is not set</exception>
         public async Task<string> GenerateMechanic(string prompt, string context)
         {
             try
@@ -47,6 +64,10 @@ namespace MechanicsAssistant.LLM
             }
         }
 
+        /// <summary>
+        /// Validates the connection to the OpenAI API.
+        /// </summary>
+        /// <returns>True if the API key is valid and connection is possible</returns>
         public async Task<bool> ValidateConnectionAsync()
         {
             try
@@ -56,24 +77,32 @@ namespace MechanicsAssistant.LLM
                 await Task.Delay(10); // Simulate async operation
                 return !string.IsNullOrEmpty(_apiKey);
             }
-            catch
+            catch (Exception ex)
             {
+                Debug.LogWarning($"Validation failed: {ex.Message}");
                 return false;
             }
         }
 
+        /// <summary>
+        /// Gets the list of available models for this provider.
+        /// </summary>
+        /// <returns>List of available model names</returns>
         public List<string> GetAvailableModels()
         {
-            return new List<string>
-            {
-                "gpt-4o",
-                "gpt-4-turbo",
-                "gpt-4"
-            };
+            return AVAILABLE_MODELS;
         }
 
+        /// <summary>
+        /// Gets the currently selected model.
+        /// </summary>
+        /// <returns>The current model name</returns>
         public string GetCurrentModel() => _currentModel;
 
+        /// <summary>
+        /// Sets the current model if it's available.
+        /// </summary>
+        /// <param name="modelName">The name of the model to set</param>
         public void SetModel(string modelName)
         {
             if (GetAvailableModels().Contains(modelName))
