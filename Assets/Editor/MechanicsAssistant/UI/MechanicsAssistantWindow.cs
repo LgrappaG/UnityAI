@@ -5,14 +5,16 @@ using UnityEngine;
 using UnityEditor;
 using MechanicsAssistant.Core;
 using MechanicsAssistant.Security;
+using MechanicsAssistant.Workflows;
 
 namespace MechanicsAssistant.UI
 {
     /// <summary>
     /// Main EditorWindow orchestrator for the MechanicsAssistant plugin.
-    /// Coordinates 5 UI panels through a state machine:
-    /// Setup (API validation) → Input (selection + prompt) → Running (generation) → Results (success/failure)
-    /// Enables complete end-to-end mechanic generation workflow.
+    /// Supports two workflows:
+    /// - Simple: Setup → Input → Running → Results (standard users)
+    /// - Advanced: Configuration with constraints, metrics, step control (power users)
+    /// Coordinates UI panels through a state machine with Phase 7B workflow integration.
     /// </summary>
     public class MechanicsAssistantWindow : EditorWindow
     {
@@ -22,7 +24,7 @@ namespace MechanicsAssistant.UI
         public static void ShowWindow()
         {
             var window = GetWindow<MechanicsAssistantWindow>("MechanicsAssistant");
-            window.minSize = new Vector2(650, 500);
+            window.minSize = new Vector2(800, 600);
         }
 
         private void OnEnable()
@@ -40,6 +42,11 @@ namespace MechanicsAssistant.UI
             }
         }
 
+        // ===== Workflow Mode Selection =====
+
+        private enum WorkflowMode { Simple, Advanced }
+        private WorkflowMode _workflowMode = WorkflowMode.Simple;
+
         // ===== State Management =====
 
         private enum WindowState { Setup, Input, Running, Results }
@@ -52,6 +59,9 @@ namespace MechanicsAssistant.UI
         private PromptInputPanel _promptPanel;
         private ProgressTrackingPanel _progressPanel;
         private ResultsDisplayPanel _resultsPanel;
+
+        // Phase 7B: Advanced Workflow Panels
+        private WorkflowIntegrationPanel _workflowPanel;
 
         // ===== Input Caching =====
 
@@ -73,7 +83,57 @@ namespace MechanicsAssistant.UI
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandHeight(true));
 
-            // Draw state-specific content
+            // Workflow mode selector (top toolbar)
+            DrawWorkflowModeSelector();
+            EditorGUILayout.Separator();
+
+            // Route to appropriate workflow
+            if (_workflowMode == WorkflowMode.Simple)
+            {
+                DrawSimpleWorkflow();
+            }
+            else
+            {
+                DrawAdvancedWorkflow();
+            }
+
+            EditorGUILayout.EndVertical();
+        }
+
+        /// <summary>
+        /// Draw workflow mode selector buttons
+        /// </summary>
+        private void DrawWorkflowModeSelector()
+        {
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField("Workflow Mode:", EditorStyles.boldLabel, GUILayout.Width(100));
+
+            var simpleButtonStyle = _workflowMode == WorkflowMode.Simple ? EditorStyles.toolbarButtonSelected : EditorStyles.toolbarButton;
+            var advancedButtonStyle = _workflowMode == WorkflowMode.Advanced ? EditorStyles.toolbarButtonSelected : EditorStyles.toolbarButton;
+
+            if (GUILayout.Button("Simple", simpleButtonStyle, GUILayout.Width(100)))
+            {
+                _workflowMode = WorkflowMode.Simple;
+            }
+
+            if (GUILayout.Button("Advanced", advancedButtonStyle, GUILayout.Width(100)))
+            {
+                _workflowMode = WorkflowMode.Advanced;
+                if (_workflowPanel == null)
+                {
+                    _workflowPanel = new WorkflowIntegrationPanel();
+                }
+            }
+
+            EditorGUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
+        }
+
+        /// <summary>
+        /// Draw simple workflow (traditional 4-state flow)
+        /// </summary>
+        private void DrawSimpleWorkflow()
+        {
             switch (_state)
             {
                 case WindowState.Setup:
@@ -89,8 +149,96 @@ namespace MechanicsAssistant.UI
                     DrawResultsState();
                     break;
             }
+        }
 
-            EditorGUILayout.EndVertical();
+        /// <summary>
+        /// Draw advanced workflow (Phase 7B configuration-driven flow)
+        /// </summary>
+        private void DrawAdvancedWorkflow()
+        {
+            if (_workflowPanel == null)
+            {
+                _workflowPanel = new WorkflowIntegrationPanel();
+            }
+
+            EditorGUILayout.LabelField("Advanced Workflow Configuration", MechanicsAssistantStyles.HeaderLabelStyle);
+            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
+
+            EditorGUILayout.LabelField("Constraints", EditorStyles.boldLabel);
+            DrawConstraintsPanelUI();
+
+            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
+            EditorGUILayout.LabelField("Step Configuration", EditorStyles.boldLabel);
+            DrawStepConfigurationUI();
+
+            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
+
+            // Generate button with current constraints
+            if (GUILayout.Button("Generate with Advanced Settings", GUILayout.Height(MechanicsAssistantStyles.Sizes.ButtonHeight)))
+            {
+                // TODO: Integrate with MechanicsWorkflow API
+                EditorUtility.DisplayDialog("Advanced Workflow", "Advanced generation with custom constraints (Phase 7B integration)", "OK");
+            }
+
+            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
+            EditorGUILayout.LabelField("Metrics", EditorStyles.boldLabel);
+            DrawMetricsDisplayUI();
+        }
+
+        /// <summary>
+        /// Draw constraints panel UI (cost budget, provider, skip toggles)
+        /// </summary>
+        private void DrawConstraintsPanelUI()
+        {
+            var constraints = _workflowPanel.ConstraintsPanel;
+
+            var maxCost = constraints.MaxCostCents;
+            maxCost = EditorGUILayout.IntField("Max Cost (cents):", maxCost);
+            constraints.SetMaxCostCents(maxCost);
+
+            var provider = constraints.PreferredProvider ?? "Default";
+            provider = EditorGUILayout.TextField("Preferred Provider:", provider);
+            constraints.SetPreferredProvider(provider);
+
+            var skipOptimize = constraints.SkipOptimize;
+            skipOptimize = EditorGUILayout.Toggle("Skip Optimize Step:", skipOptimize);
+            constraints.SetSkipOptimize(skipOptimize);
+
+            EditorGUILayout.HelpBox($"Budget: ${maxCost / 100.0:F2}", MessageType.Info);
+        }
+
+        /// <summary>
+        /// Draw step configuration UI (enable/disable steps)
+        /// </summary>
+        private void DrawStepConfigurationUI()
+        {
+            var stepPanel = _workflowPanel.StepPanel;
+
+            string[] steps = { "GenerateSkill", "ValidateSkill", "OptimizeSkill", "AttachSkill" };
+            foreach (var step in steps)
+            {
+                var enabled = stepPanel.IsStepEnabled(step);
+                enabled = EditorGUILayout.Toggle(step, enabled);
+                stepPanel.SetStepEnabled(step, enabled);
+            }
+
+            var order = stepPanel.GetExecutionOrder();
+            EditorGUILayout.LabelField($"Execution Order ({order.Count} steps):", EditorStyles.miniLabel);
+            foreach (var step in order)
+            {
+                EditorGUILayout.LabelField($"  • {step}", EditorStyles.miniLabel);
+            }
+        }
+
+        /// <summary>
+        /// Draw metrics display UI (costs, timing, provider usage)
+        /// </summary>
+        private void DrawMetricsDisplayUI()
+        {
+            var metrics = _workflowPanel.MetricsPanel;
+
+            EditorGUILayout.LabelField($"Total Cost: ${metrics.GetTotalCostCents() / 100.0:F2}", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField($"Total Time: {metrics.GetTotalExecutionTimeMs()}ms", EditorStyles.miniLabel);
         }
 
         // ===== State-Specific Drawing =====
