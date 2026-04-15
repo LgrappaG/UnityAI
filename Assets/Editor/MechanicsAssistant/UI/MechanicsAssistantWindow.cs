@@ -47,6 +47,23 @@ namespace MechanicsAssistant.UI
         private enum WorkflowMode { Simple, Advanced }
         private WorkflowMode _workflowMode = WorkflowMode.Simple;
 
+        // ===== Advanced Mode Management =====
+
+        private bool _isAdvancedModeEnabled = false;
+
+        public bool HasAdvancedModeOption => true;
+        public bool IsAdvancedModeEnabled => _isAdvancedModeEnabled;
+
+        public void EnableAdvancedMode()
+        {
+            _isAdvancedModeEnabled = true;
+        }
+
+        public void DisableAdvancedMode()
+        {
+            _isAdvancedModeEnabled = false;
+        }
+
         // ===== State Management =====
 
         private enum WindowState { Setup, Input, Running, Results }

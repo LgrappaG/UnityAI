@@ -320,5 +320,31 @@ namespace MechanicsAssistant.Tests.UI
             // Should support: Generate → Success → Try Again → Run Again → Success
             Assert.Pass("Multiple retry cycles supported");
         }
+
+        // ===== Advanced Mode Tests =====
+
+        [Test]
+        public void Window_HasAdvancedModeToggle()
+        {
+            _window.OnEnable();
+            Assert.IsTrue(_window.HasAdvancedModeOption, "Window should offer Advanced Mode toggle");
+        }
+
+        [Test]
+        public void Window_AdvancedModeToggle_EnablesAdvancedPanels()
+        {
+            _window.OnEnable();
+            _window.EnableAdvancedMode();
+            Assert.IsTrue(_window.IsAdvancedModeEnabled);
+        }
+
+        [Test]
+        public void Window_AdvancedModeToggle_DisablesAdvancedPanels()
+        {
+            _window.OnEnable();
+            _window.EnableAdvancedMode();
+            _window.DisableAdvancedMode();
+            Assert.IsFalse(_window.IsAdvancedModeEnabled);
+        }
     }
 }
