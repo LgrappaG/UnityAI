@@ -12,10 +12,23 @@ namespace MechanicsAssistant.LLM
     {
         public readonly struct ProviderPricing
         {
-            public string ProviderName { get; set; }
-            public string ModelName { get; set; }
-            public float InputCostPer1kTokens { get; set; }
-            public float OutputCostPer1kTokens { get; set; }
+            private readonly string _providerName;
+            private readonly string _modelName;
+            private readonly float _inputCostPer1kTokens;
+            private readonly float _outputCostPer1kTokens;
+
+            public string ProviderName => _providerName;
+            public string ModelName => _modelName;
+            public float InputCostPer1kTokens => _inputCostPer1kTokens;
+            public float OutputCostPer1kTokens => _outputCostPer1kTokens;
+
+            public ProviderPricing(string providerName, string modelName, float inputCost, float outputCost)
+            {
+                _providerName = providerName;
+                _modelName = modelName;
+                _inputCostPer1kTokens = inputCost;
+                _outputCostPer1kTokens = outputCost;
+            }
 
             public float TotalCostCents(int inputTokens, int outputTokens)
                 => ((inputTokens * InputCostPer1kTokens / 1000f) + (outputTokens * OutputCostPer1kTokens / 1000f)) * 100;
@@ -23,12 +36,12 @@ namespace MechanicsAssistant.LLM
 
         public static readonly ProviderPricing[] PRICING_TABLE = new[]
         {
-            new ProviderPricing { ProviderName = "OpenAI", ModelName = "gpt-4o", InputCostPer1kTokens = 0.0015f, OutputCostPer1kTokens = 0.006f },
-            new ProviderPricing { ProviderName = "OpenAI", ModelName = "gpt-4", InputCostPer1kTokens = 0.003f, OutputCostPer1kTokens = 0.012f },
-            new ProviderPricing { ProviderName = "OpenAI", ModelName = "gpt-3.5-turbo", InputCostPer1kTokens = 0.0005f, OutputCostPer1kTokens = 0.0015f },
-            new ProviderPricing { ProviderName = "Anthropic", ModelName = "claude-3.5-sonnet", InputCostPer1kTokens = 0.003f, OutputCostPer1kTokens = 0.015f },
-            new ProviderPricing { ProviderName = "Anthropic", ModelName = "claude-3-opus", InputCostPer1kTokens = 0.015f, OutputCostPer1kTokens = 0.075f },
-            new ProviderPricing { ProviderName = "Local", ModelName = "ollama", InputCostPer1kTokens = 0f, OutputCostPer1kTokens = 0f },
+            new ProviderPricing("OpenAI", "gpt-4o", 0.0015f, 0.006f),
+            new ProviderPricing("OpenAI", "gpt-4", 0.003f, 0.012f),
+            new ProviderPricing("OpenAI", "gpt-3.5-turbo", 0.0005f, 0.0015f),
+            new ProviderPricing("Anthropic", "claude-3.5-sonnet", 0.003f, 0.015f),
+            new ProviderPricing("Anthropic", "claude-3-opus", 0.015f, 0.075f),
+            new ProviderPricing("Local", "ollama", 0f, 0f),
         };
 
         public static ProviderPricing? GetPricing(string provider, string model)

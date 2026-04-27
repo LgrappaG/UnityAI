@@ -92,7 +92,14 @@ namespace MechanicsAssistant.LLM
                 var responseText = await response.Content.ReadAsStringAsync();
                 var ollamaResponse = JsonConvert.DeserializeObject<OllamaResponse>(responseText);
 
-                return ollamaResponse?.Response ?? "";
+                // Extract code from markdown if present
+                string rawResponse = ollamaResponse?.Response ?? "";
+                string extractedCode = ExtractCodeFromMarkdown(rawResponse);
+
+                Debug.Log($"[OllamaProvider] DIAGNOSTIC - Raw Ollama response:\n{rawResponse}");
+                Debug.Log($"[OllamaProvider] DIAGNOSTIC - Extracted code:\n{extractedCode}");
+
+                return string.IsNullOrEmpty(extractedCode) ? rawResponse : extractedCode;
             }
             catch (HttpRequestException ex)
             {
@@ -108,6 +115,23 @@ namespace MechanicsAssistant.LLM
         {
             // Local Ollama = zero cost (runs on user's machine)
             return 0;
+        }
+
+        public async Task<bool> ValidateConnectionAsync()
+        {
+            return await CheckConnectionAsync();
+        }
+
+        public System.Collections.Generic.List<string> GetAvailableModels()
+        {
+            // Return the current model as available
+            // In a full implementation, this would query Ollama's /api/tags endpoint
+            return new System.Collections.Generic.List<string> { _modelName };
+        }
+
+        public string GetCurrentModel()
+        {
+            return _modelName;
         }
 
         [System.Serializable]
@@ -134,6 +158,37 @@ namespace MechanicsAssistant.LLM
 
             [JsonProperty("done")]
             public bool Done { get; set; }
+        }
+
+        private string ExtractCodeFromMarkdown(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return text;
+
+            // Try to extract code from ```csharp ... ```
+            var match = System.Text.RegularExpressions.Regex.Match(
+                text,
+                @"```csharp\s*\n(.*?)\n```",
+                System.Text.RegularExpressions.RegexOptions.Singleline);
+
+            if (match.Success)
+            {
+                return match.Groups[1].Value.Trim();
+            }
+
+            // Try without language specification: ``` ... ```
+            match = System.Text.RegularExpressions.Regex.Match(
+                text,
+                @"```\s*\n(.*?)\n```",
+                System.Text.RegularExpressions.RegexOptions.Singleline);
+
+            if (match.Success)
+            {
+                return match.Groups[1].Value.Trim();
+            }
+
+            // No markdown found, return as-is
+            return text;
         }
     }
 }

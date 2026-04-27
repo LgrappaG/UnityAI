@@ -13,7 +13,7 @@ namespace MechanicsAssistant.Hooks
         void Register(IGenerationHook hook);
 
         /// <summary>Unregister a previously registered hook</summary>
-        void Unregister(IGenerationHook hook);
+        bool Unregister(IGenerationHook hook);
 
         /// <summary>Get all currently registered hooks (read-only collection)</summary>
         IReadOnlyList<IGenerationHook> GetAll();

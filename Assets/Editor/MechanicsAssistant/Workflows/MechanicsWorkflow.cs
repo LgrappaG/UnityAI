@@ -99,7 +99,7 @@ namespace MechanicsAssistant.Workflows
 
         private void InitializeSkills()
         {
-            _skills.Add(new GenerateSkill(null, null, null));
+            _skills.Add(new GenerateSkill());
             _skills.Add(new ValidateSkill());
             _skills.Add(new OptimizeSkill());
             _skills.Add(new AttachSkill());

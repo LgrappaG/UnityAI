@@ -55,28 +55,63 @@ namespace MechanicsAssistant.Core
                     return null;
                 }
 
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - Relative path: {filePath}");
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - Application.dataPath: {Application.dataPath}");
+
+                // Convert relative path to absolute path (handles async context issues)
+                // Method 1: Use Application.dataPath + relative path
+                string projectRoot = Path.GetDirectoryName(Application.dataPath);
+                string absolutePath = Path.Combine(projectRoot, filePath);
+                absolutePath = Path.GetFullPath(absolutePath);
+
+                // CRITICAL: Normalize path separators - compiler needs consistent separators
+                absolutePath = absolutePath.Replace("/", "\\");
+
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - Project root: {projectRoot}");
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - Absolute path: {absolutePath}");
+
                 // Extract directory path
-                string directoryPath = Path.GetDirectoryName(filePath);
+                string directoryPath = Path.GetDirectoryName(absolutePath);
+
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - Directory to create: {directoryPath}");
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - Directory exists before: {Directory.Exists(directoryPath)}");
 
                 // Create directory if it doesn't exist
                 if (!Directory.Exists(directoryPath))
                 {
+                    Debug.Log($"[CodeSaver] Creating directory: {directoryPath}");
                     Directory.CreateDirectory(directoryPath);
+                    Debug.Log($"[CodeSaver] Directory created. Exists now: {Directory.Exists(directoryPath)}");
                 }
 
-                // Write code to file
-                File.WriteAllText(filePath, code);
+                // Write code to file with error checking
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - Writing file, size: {code.Length} bytes");
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - File path: {absolutePath}");
+                File.WriteAllText(absolutePath, code);
+                Debug.Log($"[CodeSaver] File write completed");
 
+                // Verify file was actually written
+                bool fileExists = File.Exists(absolutePath);
+                Debug.Log($"[CodeSaver] DIAGNOSTIC - File exists after write: {fileExists}");
+
+                if (!fileExists)
+                {
+                    Debug.LogError($"[CodeSaver] ERROR - File was not created at {absolutePath}");
+                    return null;
+                }
+
+                long fileSize = new FileInfo(absolutePath).Length;
+                Debug.Log($"[CodeSaver] SUCCESS - File created with size: {fileSize} bytes at {absolutePath}");
                 return filePath;
             }
             catch (UnauthorizedAccessException ex)
             {
-                Debug.LogError($"[CodeSaver] Permission denied when saving code: {ex.Message}");
+                Debug.LogError($"[CodeSaver] Permission denied when saving code: {ex.Message}\n{ex.StackTrace}");
                 return null;
             }
             catch (IOException ex)
             {
-                Debug.LogError($"[CodeSaver] IO error when saving code (file may be locked): {ex.Message}");
+                Debug.LogError($"[CodeSaver] IO error when saving code (file may be locked): {ex.Message}\n{ex.StackTrace}");
                 return null;
             }
             catch (Exception ex)

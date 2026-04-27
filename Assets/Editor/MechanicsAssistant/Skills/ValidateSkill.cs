@@ -49,18 +49,18 @@ namespace MechanicsAssistant.Skills
                 {
                     result.ErrorMessage = string.Join("; ", validationResult.Errors);
                     result.Metrics["errors"] = validationResult.Errors;
-                    Debug.LogWarning($"[ValidateSkill] Validation failed: {result.ErrorMessage}");
+                    UnityEngine.Debug.LogWarning($"[ValidateSkill] Validation failed: {result.ErrorMessage}");
                 }
 
                 if (validationResult.Warnings.Count > 0)
                 {
                     result.Metrics["warnings"] = validationResult.Warnings;
-                    Debug.LogWarning($"[ValidateSkill] Found {validationResult.Warnings.Count} warnings");
+                    UnityEngine.Debug.LogWarning($"[ValidateSkill] Found {validationResult.Warnings.Count} warnings");
                 }
 
                 if (result.Success)
                 {
-                    Debug.Log($"[ValidateSkill] Code validation successful in {sw.ElapsedMilliseconds}ms");
+                    UnityEngine.Debug.Log($"[ValidateSkill] Code validation successful in {sw.ElapsedMilliseconds}ms");
                 }
             }
             catch (Exception ex)
@@ -68,7 +68,7 @@ namespace MechanicsAssistant.Skills
                 result.Success = false;
                 result.ErrorMessage = $"Validation error: {ex.Message}";
                 result.Metrics["validation_time_ms"] = sw.ElapsedMilliseconds;
-                Debug.LogError($"[ValidateSkill] {result.ErrorMessage}");
+                UnityEngine.Debug.LogError($"[ValidateSkill] {result.ErrorMessage}");
             }
             finally
             {
@@ -101,7 +101,7 @@ namespace MechanicsAssistant.Skills
             skillMetrics["warning_count"] = validationResult.Warnings.Count;
             skillMetrics["valid"] = validationResult.IsValid;
 
-            Debug.Log($"[ValidateSkill] Applied effects - {validationResult.Errors.Count} errors, {validationResult.Warnings.Count} warnings");
+            UnityEngine.Debug.Log($"[ValidateSkill] Applied effects - {validationResult.Errors.Count} errors, {validationResult.Warnings.Count} warnings");
         }
     }
 }

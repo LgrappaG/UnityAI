@@ -45,15 +45,15 @@ namespace MechanicsAssistant.Skills
 
                 if (optimizationSuggestions.Count > 0)
                 {
-                    Debug.Log($"[OptimizeSkill] Found {optimizationSuggestions.Count} optimization opportunities");
+                    UnityEngine.Debug.Log($"[OptimizeSkill] Found {optimizationSuggestions.Count} optimization opportunities");
                     foreach (var suggestion in optimizationSuggestions)
                     {
-                        Debug.Log($"  - {suggestion}");
+                        UnityEngine.Debug.Log($"  - {suggestion}");
                     }
                 }
                 else
                 {
-                    Debug.Log($"[OptimizeSkill] No optimization opportunities found");
+                    UnityEngine.Debug.Log($"[OptimizeSkill] No optimization opportunities found");
                 }
             }
             catch (Exception ex)
@@ -62,7 +62,7 @@ namespace MechanicsAssistant.Skills
                 result.Output = context.GeneratedCode;  // Return original code
                 result.Metrics["optimization_time_ms"] = sw.ElapsedMilliseconds;
                 result.Metrics["optimization_error"] = ex.Message;
-                Debug.LogWarning($"[OptimizeSkill] Analysis failed (returning original): {ex.Message}");
+                UnityEngine.Debug.LogWarning($"[OptimizeSkill] Analysis failed (returning original): {ex.Message}");
             }
             finally
             {
@@ -90,7 +90,7 @@ namespace MechanicsAssistant.Skills
 
             skillMetrics["suggestion_count"] = suggestions.Count;
 
-            Debug.Log($"[OptimizeSkill] Applied effects - {suggestions.Count} suggestions for context");
+            UnityEngine.Debug.Log($"[OptimizeSkill] Applied effects - {suggestions.Count} suggestions for context");
         }
 
         /// <summary>

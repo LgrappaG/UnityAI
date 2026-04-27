@@ -1,10 +1,11 @@
+using System.Diagnostics;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading.Tasks;
 using UnityEngine;
 using MechanicsAssistant.Core;
 using MechanicsAssistant.LLM;
+using MechanicsAssistant.GOAP;
 
 namespace MechanicsAssistant.Skills
 {
@@ -47,7 +48,7 @@ namespace MechanicsAssistant.Skills
                     result.Metrics["cost_cents"] = 0;
                     result.Metrics["time_ms"] = sw.ElapsedMilliseconds;
                     result.Metrics["enriched_prompt"] = enrichedPrompt;
-                    Debug.Log($"[GenerateSkill] Cache hit for {cachedClassName}");
+                    UnityEngine.Debug.Log($"[GenerateSkill] Cache hit for {cachedClassName}");
                     return result;
                 }
 
@@ -66,14 +67,14 @@ namespace MechanicsAssistant.Skills
                 result.Metrics["time_ms"] = sw.ElapsedMilliseconds;
                 result.Metrics["enriched_prompt"] = enrichedPrompt;
 
-                Debug.Log($"[GenerateSkill] Generated code in {sw.ElapsedMilliseconds}ms (cost: ${EstimatedCostCents / 100.0})");
+                UnityEngine.Debug.Log($"[GenerateSkill] Generated code in {sw.ElapsedMilliseconds}ms (cost: ${EstimatedCostCents / 100.0})");
             }
             catch (Exception ex)
             {
                 result.Success = false;
                 result.ErrorMessage = $"Generation failed: {ex.Message}";
                 result.Metrics["time_ms"] = sw.ElapsedMilliseconds;
-                Debug.LogError($"[GenerateSkill] {result.ErrorMessage}");
+                UnityEngine.Debug.LogError($"[GenerateSkill] {result.ErrorMessage}");
             }
             finally
             {
@@ -133,7 +134,7 @@ public class {className} : MonoBehaviour
     void Start()
     {{
         // Generated from prompt: {userPrompt?.Substring(0, Math.Min(50, userPrompt.Length)) ?? "N/A"}
-        Debug.Log(""{className} initialized"");
+        UnityEngine.Debug.Log(""{className} initialized"");
     }}
 
     void Update()

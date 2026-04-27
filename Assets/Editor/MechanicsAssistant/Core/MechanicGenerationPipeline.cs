@@ -5,6 +5,8 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEditor;
 using MechanicsAssistant.Hooks;
+using MechanicsAssistant.LLM;
+using MechanicsAssistant.Security;
 
 namespace MechanicsAssistant.Core
 {
@@ -17,6 +19,7 @@ namespace MechanicsAssistant.Core
         public bool Success { get; set; }
         public Component AttachedComponent { get; set; }
         public string ErrorMessage { get; set; }
+        public string ComponentType { get; set; }
     }
 
     /// <summary>
@@ -155,17 +158,20 @@ namespace MechanicsAssistant.Core
                     result.ResultStatus = GenerationResult.Status.Failed;
                     result.ErrorMessage = "Failed to extract code from LLM response";
                     Debug.LogError("[Pipeline] Code extraction failed");
+                    Debug.LogError($"[Pipeline] LLM raw response:\n{llmResponse}");
                     return result;
                 }
 
                 result.GeneratedCode = code;
                 Debug.Log("[Pipeline] Step 6: Code extracted from markdown");
+                Debug.Log($"[Pipeline] DIAGNOSTIC - Extracted code:\n{code}");
 
                 // HOOK: Post-Code-Extraction
                 await FirePostCodeExtractionHooks(code, llmResponse);
 
                 // Step 7: Validate code syntax
-                var validationResult = CodeValidator.Validate(code);
+                var codeValidator = new CodeValidator();
+                var validationResult = codeValidator.Validate(code);
                 if (!validationResult.IsValid)
                 {
                     result.ResultStatus = GenerationResult.Status.Failed;
@@ -178,6 +184,14 @@ namespace MechanicsAssistant.Core
 
                 // HOOK: Post-Validation
                 await FirePostValidationHooks(code, true, "");
+
+                // Step 7.5: Ensure code is wrapped in Mechanics namespace
+                if (!code.Contains("namespace Mechanics"))
+                {
+                    Debug.Log("[Pipeline] Step 7.5: Wrapping code in Mechanics namespace...");
+                    code = WrapInNamespace(code);
+                    Debug.Log($"[Pipeline] Code after namespace wrap:\n{code}");
+                }
 
                 // Step 8: Extract and resolve class name
                 string className = CodeNamer.ExtractClassName(code);
@@ -200,7 +214,11 @@ namespace MechanicsAssistant.Core
                 await FirePostCategoryHooks(categoryName, code, className);
 
                 // Step 10: Save to disk
-                string scriptPath = CodeSaver.SaveCode(className, code, categoryName);
+                // First, calculate the path where the file will be saved
+                string scriptPath = CodeSaver.GetScriptPath(className, categoryName);
+
+                // Now save the code
+                scriptPath = CodeSaver.SaveCode(className, code, categoryName);
                 if (string.IsNullOrWhiteSpace(scriptPath))
                 {
                     result.ResultStatus = GenerationResult.Status.Failed;
@@ -209,14 +227,44 @@ namespace MechanicsAssistant.Core
                     return result;
                 }
 
+                // CRITICAL: Delete any orphaned .meta file AFTER saving (so we have correct paths)
+                // This prevents asset database confusion where .meta exists but .cs doesn't
+                try
+                {
+                    string projectRoot = Path.GetDirectoryName(Application.dataPath);
+                    string absoluteScriptPath = Path.Combine(projectRoot, scriptPath);
+                    // CRITICAL: Normalize path separators - scriptPath has forward slashes, need consistent backslashes
+                    absoluteScriptPath = absoluteScriptPath.Replace("/", "\\");
+                    string metaFilePath = absoluteScriptPath + ".meta";
+
+                    Debug.Log($"[Pipeline] DIAGNOSTIC - Checking for orphaned .meta: {metaFilePath}");
+                    if (File.Exists(metaFilePath))
+                    {
+                        Debug.Log($"[Pipeline] Cleaning up orphaned .meta file: {metaFilePath}");
+                        File.Delete(metaFilePath);
+                        Debug.Log($"[Pipeline] Orphaned .meta file deleted");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[Pipeline] Warning - Could not clean up .meta file: {ex.Message}");
+                }
+
                 result.ScriptPath = scriptPath;
                 result.ClassName = className;
                 result.Category = categoryName;
                 Debug.Log($"[Pipeline] Step 10: Code saved to {scriptPath}");
+                Debug.Log($"[Pipeline] DIAGNOSTIC - Saving code with:\n  ClassName: {className}\n  Category: {categoryName}\n  File exists: {File.Exists(scriptPath)}");
 
                 // Step 11: Compile & refresh
                 Debug.Log("[Pipeline] Step 11: Compiling and refreshing assets...");
-                AssetDatabase.Refresh();
+
+                // CRITICAL: Use ImportAsset() on the specific file to force import before compilation
+                // This ensures the asset database processes the file before the C# compiler starts
+                Debug.Log($"[Pipeline] DIAGNOSTIC - Importing asset: {scriptPath}");
+                AssetDatabase.ImportAsset(scriptPath, ImportAssetOptions.ForceUpdate);
+                Debug.Log($"[Pipeline] Asset imported, waiting for compilation...");
+
                 WaitForCompilation();
 
                 // Get the compiled type for attachment
@@ -227,8 +275,28 @@ namespace MechanicsAssistant.Core
                     result.ErrorMessage = $"Failed to compile generated script '{className}'";
                     Debug.LogError("[Pipeline] Script compilation failed");
 
-                    // Rollback: delete the saved file
+                    // Rollback: delete the saved file AND its .meta
                     CodeSaver.DeleteCode(scriptPath);
+
+                    // Also delete the corresponding .meta file to prevent corruption
+                    try
+                    {
+                        string projectRoot = Path.GetDirectoryName(Application.dataPath);
+                        string absoluteScriptPath = Path.Combine(projectRoot, scriptPath);
+                        absoluteScriptPath = absoluteScriptPath.Replace("/", "\\");
+                        string metaFilePath = absoluteScriptPath + ".meta";
+
+                        if (File.Exists(metaFilePath))
+                        {
+                            File.Delete(metaFilePath);
+                            Debug.Log($"[Pipeline] Rollback: Deleted .meta file {metaFilePath}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogWarning($"[Pipeline] Warning - Could not delete .meta during rollback: {ex.Message}");
+                    }
+
                     return result;
                 }
 
@@ -517,10 +585,16 @@ namespace MechanicsAssistant.Core
             var objectsArray = new List<Dictionary<string, object>>();
             foreach (var obj in objects)
             {
+                if (obj == null)
+                    continue;
+
                 var metadata = new Dictionary<string, object>
                 {
                     { "name", obj.name },
-                    { "components", obj.GetComponents<Component>().Select(c => c.GetType().Name).ToList() }
+                    { "components", obj.GetComponents<Component>()
+                        .Where(c => c != null)
+                        .Select(c => c.GetType()?.Name ?? "Unknown")
+                        .ToList() }
                 };
                 objectsArray.Add(metadata);
             }
@@ -616,18 +690,45 @@ Generate the mechanic now. Code only, no explanation.";
         /// </summary>
         private void WaitForCompilation()
         {
-            int maxWaitFrames = 300; // ~5 seconds at 60 FPS
+            int maxWaitFrames = 2400; // ~120 seconds (doubled from 30 to account for slow compilation)
             int frame = 0;
+            bool wasCompilingLastFrame = EditorApplication.isCompiling;
 
-            while (EditorApplication.isCompiling && frame < maxWaitFrames)
+            Debug.Log($"[Pipeline] DIAGNOSTIC - Starting compilation wait (timeout: {maxWaitFrames * 0.05}s, currently compiling: {wasCompilingLastFrame})...");
+
+            while (frame < maxWaitFrames)
             {
+                bool isCompiling = EditorApplication.isCompiling;
+
+                // Log every 20 frames (1 second) for diagnostics
+                if (frame % 20 == 0)
+                {
+                    Debug.Log($"[Pipeline] DIAGNOSTIC - Compilation status: {(isCompiling ? "Compiling" : "Idle")} (frame {frame})");
+                }
+
+                if (!isCompiling && wasCompilingLastFrame)
+                {
+                    // Compilation just finished
+                    Debug.Log($"[Pipeline] Compilation completed successfully in {frame * 0.05}s");
+                    return;
+                }
+
+                if (isCompiling)
+                {
+                    wasCompilingLastFrame = true;
+                }
+
                 System.Threading.Thread.Sleep(50);
                 frame++;
             }
 
             if (EditorApplication.isCompiling)
             {
-                Debug.LogWarning("[Pipeline] Compilation timeout exceeded");
+                Debug.LogWarning($"[Pipeline] Compilation timeout exceeded after {frame * 0.05}s (still compiling)");
+            }
+            else
+            {
+                Debug.Log($"[Pipeline] Compilation completed successfully in {frame * 0.05}s");
             }
         }
 
@@ -637,6 +738,7 @@ Generate the mechanic now. Code only, no explanation.";
         /// </summary>
         private Type GetCompiledType(string className)
         {
+            Debug.Log($"[Pipeline] DIAGNOSTIC - Searching for type '{className}' in {AppDomain.CurrentDomain.GetAssemblies().Length} assemblies");
             var assemblies = AppDomain.CurrentDomain.GetAssemblies();
 
             foreach (var assembly in assemblies)
@@ -646,12 +748,18 @@ Generate the mechanic now. Code only, no explanation.";
                     // Try with namespace prefix
                     var type = assembly.GetType($"Mechanics.{className}");
                     if (type != null)
+                    {
+                        Debug.Log($"[Pipeline] DIAGNOSTIC - Found type in assembly {assembly.GetName().Name}: Mechanics.{className}");
                         return type;
+                    }
 
                     // Try without namespace
                     type = assembly.GetType(className);
                     if (type != null)
+                    {
+                        Debug.Log($"[Pipeline] DIAGNOSTIC - Found type in assembly {assembly.GetName().Name}: {className}");
                         return type;
+                    }
                 }
                 catch
                 {
@@ -659,7 +767,87 @@ Generate the mechanic now. Code only, no explanation.";
                 }
             }
 
+            Debug.LogError($"[Pipeline] DIAGNOSTIC - Type '{className}' not found in any assembly after compilation!");
+            Debug.LogError($"[Pipeline] DIAGNOSTIC - Expected to find either 'Mechanics.{className}' or '{className}'");
             return null;
+        }
+
+        /// <summary>
+        /// Wraps code in the Mechanics namespace if not already wrapped.
+        /// Handles attributes, usings, and proper indentation.
+        /// CRITICAL: using statements MUST stay outside namespace (C# syntax requirement).
+        /// </summary>
+        private string WrapInNamespace(string code)
+        {
+            // If already wrapped, return as-is
+            if (code.Contains("namespace Mechanics"))
+            {
+                return code;
+            }
+
+            // Find class definition
+            int classIndex = code.IndexOf("public class");
+            if (classIndex < 0)
+            {
+                classIndex = code.IndexOf("class");
+            }
+
+            if (classIndex < 0)
+            {
+                Debug.LogWarning("[Pipeline] Could not find class definition");
+                return code;
+            }
+
+            // Split into before and after class
+            string beforeClass = code.Substring(0, classIndex).TrimEnd();
+            string fromClass = code.Substring(classIndex);
+
+            // Extract using statements and attributes separately
+            var lines = beforeClass.Split(new[] { "\r\n", "\r", "\n" }, System.StringSplitOptions.None).ToList();
+            var usingLines = new List<string>();
+            var attributeLines = new List<string>();
+
+            foreach (var line in lines)
+            {
+                var trimmed = line.Trim();
+
+                // CRITICAL: Keep using statements separate - they must be OUTSIDE namespace
+                if (trimmed.StartsWith("using "))
+                {
+                    usingLines.Add(trimmed);
+                }
+                else if (trimmed.Length > 0)
+                {
+                    // Everything else (comments, attributes) goes inside namespace
+                    attributeLines.Add(line);
+                }
+            }
+
+            // Build usings block - these go at the TOP, BEFORE namespace
+            string usingsBlock = "";
+            if (usingLines.Count > 0)
+            {
+                usingsBlock = string.Join("\n", usingLines) + "\n";
+            }
+
+            // Build attributes/comments block - these go INSIDE namespace with indentation
+            string attributesBlock = "";
+            if (attributeLines.Count > 0)
+            {
+                var indentedAttributes = attributeLines.Select(l => "    " + l.TrimStart());
+                attributesBlock = string.Join("\n", indentedAttributes) + "\n\n";
+            }
+
+            // Indent class code (trim leading empty lines first)
+            string trimmedClass = fromClass.TrimStart();
+            var classLines = trimmedClass.Split(new[] { "\r\n", "\r", "\n" }, System.StringSplitOptions.None);
+            var indentedClassLines = classLines.Select(l => string.IsNullOrEmpty(l.TrimStart()) ? l : "    " + l);
+            string indentedClass = string.Join("\n", indentedClassLines);
+
+            // Assemble final code: USINGS at top, then namespace with attributes and class inside
+            string wrapped = $"{usingsBlock}\nnamespace Mechanics\n{{\n{attributesBlock}{indentedClass}\n}}";
+
+            return wrapped;
         }
 
         /// <summary>

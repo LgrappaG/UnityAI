@@ -1,6 +1,6 @@
+using System.Diagnostics;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -83,12 +83,12 @@ namespace MechanicsAssistant.LLM
                 sw.Stop();
 
                 RecordMetrics(_primaryProvider.ProviderName, true, sw.ElapsedMilliseconds, 0);
-                Debug.Log($"[ProviderOrchestrator] {_primaryProvider.ProviderName} success ({sw.ElapsedMilliseconds}ms)");
+                UnityEngine.Debug.Log($"[ProviderOrchestrator] {_primaryProvider.ProviderName} success ({sw.ElapsedMilliseconds}ms)");
                 return result;
             }
             catch (Exception ex) when (IsRetryable(ex))
             {
-                Debug.LogWarning($"[ProviderOrchestrator] Primary provider failed: {ex.Message}. Trying fallback...");
+                UnityEngine.Debug.LogWarning($"[ProviderOrchestrator] Primary provider failed: {ex.Message}. Trying fallback...");
                 RecordMetrics(_primaryProvider.ProviderName, false, 0, 0);
 
                 // Try fallback provider
@@ -101,7 +101,7 @@ namespace MechanicsAssistant.LLM
                         sw.Stop();
 
                         RecordMetrics(_fallbackProvider.ProviderName, true, sw.ElapsedMilliseconds, 0);
-                        Debug.Log($"[ProviderOrchestrator] Fallback provider {_fallbackProvider.ProviderName} success ({sw.ElapsedMilliseconds}ms)");
+                        UnityEngine.Debug.Log($"[ProviderOrchestrator] Fallback provider {_fallbackProvider.ProviderName} success ({sw.ElapsedMilliseconds}ms)");
                         return result;
                     }
                     catch (Exception fallbackEx)
@@ -153,7 +153,7 @@ namespace MechanicsAssistant.LLM
                 .Key;
 
             var best = providers.First(p => p.ProviderName == bestProviderName);
-            Debug.Log($"[ProviderOrchestrator] Selected {best.ProviderName} ({criteria})");
+            UnityEngine.Debug.Log($"[ProviderOrchestrator] Selected {best.ProviderName} ({criteria})");
             return best;
         }
 
@@ -203,7 +203,7 @@ namespace MechanicsAssistant.LLM
                 metrics.AverageCostPerToken = (metrics.AverageCostPerToken * 0.9) + (estimatedCost * 0.1);
             }
 
-            Debug.Log($"[ProviderOrchestrator] {providerName} metrics - " +
+            UnityEngine.Debug.Log($"[ProviderOrchestrator] {providerName} metrics - " +
                       $"Success: {metrics.SuccessCount}/{metrics.CallCount}, " +
                       $"Rate: {metrics.SuccessRate:F1}%, " +
                       $"ResponseTime: {metrics.AverageResponseTimeMs:F0}ms");

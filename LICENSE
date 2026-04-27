@@ -1,0 +1,53 @@
+MechanicsAssistant License Agreement
+
+Version: 1.0
+Effective Date: April 20, 2026
+
+IMPORTANT: Please read this license carefully before using MechanicsAssistant.
+
+1. GRANT OF LICENSE
+LgrappaG Technologies grants you a non-exclusive, non-transferable, worldwide license
+to use MechanicsAssistant (the "Software") for personal, non-commercial use, and
+commercial game development purposes, subject to the terms and conditions of this
+agreement.
+
+2. PERMITTED USE
+You may:
+- Use this Software in your game projects (indie and commercial)
+- Modify the Software for your own use
+- Distribute games built with this Software
+- Extend the Software with custom skills via the public Hook API
+
+3. RESTRICTIONS
+You may NOT:
+- Redistribute the Software itself (as-is or modified)
+- Create competing products based on this Software
+- Remove copyright, license, or attribution notices
+- Reverse-engineer or decompile the Software (except where legally required)
+- Use this Software to train AI/ML models without written permission
+- Resell, rent, lease, or lend the Software
+
+4. OPEN SOURCE COMPONENTS
+This Software may include open-source components. See ATTRIBUTION.md for details.
+Open-source components retain their original licenses.
+
+5. NO WARRANTY
+THE SOFTWARE IS PROVIDED "AS-IS" WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE, OR NONINFRINGEMENT. USE AT YOUR OWN RISK.
+
+6. LIMITATION OF LIABILITY
+IN NO EVENT SHALL IDRIS TECHNOLOGIES BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL,
+CONSEQUENTIAL, OR PUNITIVE DAMAGES, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGES.
+
+7. TERMINATION
+This license is effective until terminated. Your rights terminate automatically if
+you breach any term of this agreement.
+
+8. GOVERNING LAW
+This agreement is governed by the laws of the United States, without regard to
+conflicts of law principles.
+
+---
+For questions: Consult the FAQ.md in the documentation folder.

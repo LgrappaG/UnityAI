@@ -1,535 +1,411 @@
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
-using UnityEngine;
 using UnityEditor;
+using UnityEngine;
+using System.Collections.Generic;
 using MechanicsAssistant.Core;
+using MechanicsAssistant.LLM;
 using MechanicsAssistant.Security;
 using MechanicsAssistant.Workflows;
 
 namespace MechanicsAssistant.UI
 {
     /// <summary>
-    /// Main EditorWindow orchestrator for the MechanicsAssistant plugin.
-    /// Supports two workflows:
-    /// - Simple: Setup → Input → Running → Results (standard users)
-    /// - Advanced: Configuration with constraints, metrics, step control (power users)
-    /// Coordinates UI panels through a state machine with Phase 7B workflow integration.
+    /// Main EditorWindow for MechanicsAssistant plugin.
+    /// Provides UI interface for generating mechanics code.
     /// </summary>
     public class MechanicsAssistantWindow : EditorWindow
     {
-        // ===== Window Lifecycle =====
+        private MechanicGenerationPipeline _pipeline;
+        private ApiKeyManager _apiKeyManager;
+        private ILLMProvider _currentProvider;
 
-        [MenuItem("Tools/MechanicsAssistant")]
+        private Vector2 _scrollPosition;
+        private string _mechanicDescription = "";
+        private List<GameObject> _selectedTargets = new();
+        private bool _isGenerating = false;
+
+        private string _generatedCode = "";
+        private List<string> _validationErrors = new();
+        private List<string> _optimizationSuggestions = new();
+
+        // API Settings
+        private bool _showApiSettings = false;
+        private string _selectedProviderName = "Ollama";
+        private string _apiKeyInput = "";
+        private string _apiKeyStatus = "Not configured";
+        private string[] _availableProviders = { "Ollama", "OpenAI", "Anthropic", "Gemini" };
+
+        // Model Settings
+        private string _ollamaModelName = "mistral";
+        private string _openAIModelName = "gpt-4o";
+        private string _anthropicModelName = "claude-3-5-sonnet-20241022";
+        private string _geminiModelName = "gemini-2.0-flash";
+
+        [MenuItem("Tools/MechanicsAssistant/Code Generator")]
         public static void ShowWindow()
         {
-            var window = GetWindow<MechanicsAssistantWindow>("MechanicsAssistant");
-            window.minSize = new Vector2(800, 600);
+            GetWindow<MechanicsAssistantWindow>("MechanicsAssistant");
         }
 
         private void OnEnable()
         {
-            InitializePanels();
+            InitializePipeline();
+            EditorApplication.update += Update;
         }
 
         private void OnDisable()
         {
-            // Cleanup async callbacks
-            if (_isGenerationRunning)
+            EditorApplication.update -= Update;
+        }
+
+        private void InitializePipeline()
+        {
+            try
             {
-                EditorApplication.update -= UpdateAsync;
-                _isGenerationRunning = false;
+                _apiKeyManager = new ApiKeyManager();
+
+                // Select provider based on configuration
+                _currentProvider = GetProviderForName(_selectedProviderName);
+
+                var undoManager = new UndoManager();
+                _pipeline = new MechanicGenerationPipeline(_currentProvider, _apiKeyManager, undoManager);
+
+                _apiKeyStatus = _apiKeyManager.HasApiKey() ? "✓ Configured" : "⚠ Not configured";
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogError($"[MechanicsAssistantWindow] Failed to initialize pipeline: {ex.Message}");
+                _apiKeyStatus = "✗ Error";
             }
         }
 
-        // ===== Workflow Mode Selection =====
-
-        private enum WorkflowMode { Simple, Advanced }
-        private WorkflowMode _workflowMode = WorkflowMode.Simple;
-
-        // ===== Advanced Mode Management =====
-
-        private bool _isAdvancedModeEnabled = false;
-
-        public bool HasAdvancedModeOption => true;
-        public bool IsAdvancedModeEnabled => _isAdvancedModeEnabled;
-
-        public void EnableAdvancedMode()
+        private ILLMProvider GetProviderForName(string providerName)
         {
-            _isAdvancedModeEnabled = true;
+            ILLMProvider provider = providerName switch
+            {
+                "OpenAI" => new OpenAIProvider(_apiKeyManager?.GetApiKey() ?? ""),
+                "Anthropic" => new AnthropicProvider(_apiKeyManager?.GetApiKey() ?? ""),
+                "Gemini" => new GeminiProvider(_apiKeyManager?.GetApiKey() ?? ""),
+                _ => new OllamaProvider("http://localhost:11434", _ollamaModelName)
+            };
+
+            // Set model for providers that support it
+            if (provider is OllamaProvider ollama)
+            {
+                ollama.SetModel(_ollamaModelName);
+            }
+            else if (provider is OpenAIProvider openAI)
+            {
+                openAI.SetModel(_openAIModelName);
+            }
+            else if (provider is AnthropicProvider anthropic)
+            {
+                anthropic.SetModel(_anthropicModelName);
+            }
+            else if (provider is GeminiProvider gemini)
+            {
+                gemini.SetModel(_geminiModelName);
+            }
+
+            return provider;
         }
-
-        public void DisableAdvancedMode()
-        {
-            _isAdvancedModeEnabled = false;
-        }
-
-        // ===== State Management =====
-
-        private enum WindowState { Setup, Input, Running, Results }
-        private WindowState _state = WindowState.Setup;
-
-        // ===== Panel Instances =====
-
-        private ApiKeyManagerPanel _setupPanel;
-        private SelectionDisplayPanel _selectionPanel;
-        private PromptInputPanel _promptPanel;
-        private ProgressTrackingPanel _progressPanel;
-        private ResultsDisplayPanel _resultsPanel;
-
-        // Phase 7B: Advanced Workflow Panels
-        private WorkflowIntegrationPanel _workflowPanel;
-
-        // ===== Input Caching =====
-
-        private List<GameObject> _selectedObjects = new();
-        private string _userPrompt = "";
-
-        // ===== Async Management =====
-
-        private Task<GenerationResult> _currentGenerationTask;
-        private bool _isGenerationRunning = false;
-
-        // ===== Pipeline =====
-
-        private MechanicGenerationPipeline _pipeline;
-
-        // ===== Main UI Rendering =====
 
         private void OnGUI()
         {
-            EditorGUILayout.BeginVertical(GUILayout.ExpandHeight(true));
+            GUILayout.Label("MechanicsAssistant - Code Generator", EditorStyles.boldLabel);
+            EditorGUILayout.Space(10);
 
-            // Workflow mode selector (top toolbar)
-            DrawWorkflowModeSelector();
-            EditorGUILayout.Separator();
+            _scrollPosition = GUILayout.BeginScrollView(_scrollPosition);
 
-            // Route to appropriate workflow
-            if (_workflowMode == WorkflowMode.Simple)
+            // API Settings Panel
+            DrawApiSettingsPanel();
+            EditorGUILayout.Space(10);
+            GUILayout.Box("", GUILayout.Height(1), GUILayout.ExpandWidth(true));
+            EditorGUILayout.Space(10);
+
+            DrawInputSection();
+            EditorGUILayout.Space(10);
+
+            DrawGenerationButton();
+            EditorGUILayout.Space(10);
+
+            DrawOutputSection();
+
+            GUILayout.EndScrollView();
+        }
+
+        private void DrawApiSettingsPanel()
+        {
+            _showApiSettings = EditorGUILayout.Foldout(_showApiSettings, "⚙️ API Settings", true);
+
+            if (_showApiSettings)
             {
-                DrawSimpleWorkflow();
+                EditorGUI.indentLevel++;
+
+                // Provider Selection
+                int selectedIndex = System.Array.IndexOf(_availableProviders, _selectedProviderName);
+                int newIndex = EditorGUILayout.Popup("LLM Provider:", selectedIndex, _availableProviders);
+                if (newIndex != selectedIndex && newIndex >= 0)
+                {
+                    _selectedProviderName = _availableProviders[newIndex];
+                    InitializePipeline();
+                }
+
+                EditorGUILayout.Space(5);
+
+                // Model Selection (for all providers)
+                GUILayout.Label("Model Configuration:");
+                if (_selectedProviderName == "Ollama")
+                {
+                    var newOllamaModel = EditorGUILayout.TextField("Ollama Model:", _ollamaModelName);
+                    if (newOllamaModel != _ollamaModelName)
+                    {
+                        _ollamaModelName = newOllamaModel;
+                        InitializePipeline();
+                    }
+                    EditorGUILayout.HelpBox("Examples: mistral, gemma2, neural-chat, llama2", MessageType.Info);
+                }
+                else if (_selectedProviderName == "OpenAI")
+                {
+                    var newModel = EditorGUILayout.TextField("Model:", _openAIModelName);
+                    if (newModel != _openAIModelName)
+                    {
+                        _openAIModelName = newModel;
+                        InitializePipeline();
+                    }
+                    EditorGUILayout.HelpBox("Examples: gpt-4o, gpt-4-turbo, gpt-3.5-turbo", MessageType.Info);
+                }
+                else if (_selectedProviderName == "Anthropic")
+                {
+                    var newModel = EditorGUILayout.TextField("Model:", _anthropicModelName);
+                    if (newModel != _anthropicModelName)
+                    {
+                        _anthropicModelName = newModel;
+                        InitializePipeline();
+                    }
+                    EditorGUILayout.HelpBox("Examples: claude-3-5-sonnet-20241022, claude-opus-4-1", MessageType.Info);
+                }
+                else if (_selectedProviderName == "Gemini")
+                {
+                    var newModel = EditorGUILayout.TextField("Model:", _geminiModelName);
+                    if (newModel != _geminiModelName)
+                    {
+                        _geminiModelName = newModel;
+                        InitializePipeline();
+                    }
+                    EditorGUILayout.HelpBox("Examples: gemini-2.0-flash, gemini-1.5-pro", MessageType.Info);
+                }
+
+                EditorGUILayout.Space(10);
+
+                // API Key Input (only show for non-Ollama providers)
+                if (_selectedProviderName != "Ollama")
+                {
+                    GUILayout.Label("API Key Configuration:");
+                    string newApiKey = EditorGUILayout.PasswordField("API Key:", _apiKeyInput, GUILayout.Height(20));
+                    if (newApiKey != _apiKeyInput)
+                    {
+                        _apiKeyInput = newApiKey;
+                    }
+
+                    EditorGUILayout.Space(5);
+
+                    // Save/Clear buttons
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Save API Key", GUILayout.Width(120)))
+                    {
+                        if (!string.IsNullOrEmpty(_apiKeyInput))
+                        {
+                            try
+                            {
+                                _apiKeyManager.SaveApiKey(_apiKeyInput, memoryOnly: false);
+                                _apiKeyStatus = "✓ Configured";
+                                _apiKeyInput = "";
+                                Debug.Log("[MechanicsAssistant] API key saved successfully");
+                            }
+                            catch (System.Exception ex)
+                            {
+                                _apiKeyStatus = "✗ Error: " + ex.Message;
+                                Debug.LogError($"[MechanicsAssistant] Failed to save API key: {ex.Message}");
+                            }
+                        }
+                    }
+
+                    if (GUILayout.Button("Clear API Key", GUILayout.Width(120)))
+                    {
+                        _apiKeyManager.ClearApiKey();
+                        _apiKeyStatus = "⚠ Not configured";
+                        _apiKeyInput = "";
+                        Debug.Log("[MechanicsAssistant] API key cleared");
+                    }
+                    GUILayout.EndHorizontal();
+                }
+                else
+                {
+                    EditorGUILayout.HelpBox("Ollama: Local LLM, no API key needed. Make sure Ollama is running locally.", MessageType.Info);
+                }
+
+                EditorGUILayout.Space(5);
+                EditorGUILayout.LabelField("Status:", _apiKeyStatus);
+
+                EditorGUI.indentLevel--;
+            }
+        }
+
+        private void DrawInputSection()
+        {
+            GUILayout.Label("Input", EditorStyles.boldLabel);
+
+            GUILayout.Label("Mechanic Description:");
+            _mechanicDescription = EditorGUILayout.TextArea(_mechanicDescription, GUILayout.Height(100));
+
+            EditorGUILayout.Space(5);
+            GUILayout.Label("Target GameObjects:");
+
+            // Display selected targets
+            if (_selectedTargets.Count == 0)
+            {
+                EditorGUILayout.HelpBox("No targets selected. Select GameObjects in the hierarchy.", MessageType.Info);
             }
             else
             {
-                DrawAdvancedWorkflow();
-            }
-
-            EditorGUILayout.EndVertical();
-        }
-
-        /// <summary>
-        /// Draw workflow mode selector buttons
-        /// </summary>
-        private void DrawWorkflowModeSelector()
-        {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Workflow Mode:", EditorStyles.boldLabel, GUILayout.Width(100));
-
-            var simpleButtonStyle = _workflowMode == WorkflowMode.Simple ? EditorStyles.toolbarButtonSelected : EditorStyles.toolbarButton;
-            var advancedButtonStyle = _workflowMode == WorkflowMode.Advanced ? EditorStyles.toolbarButtonSelected : EditorStyles.toolbarButton;
-
-            if (GUILayout.Button("Simple", simpleButtonStyle, GUILayout.Width(100)))
-            {
-                _workflowMode = WorkflowMode.Simple;
-            }
-
-            if (GUILayout.Button("Advanced", advancedButtonStyle, GUILayout.Width(100)))
-            {
-                _workflowMode = WorkflowMode.Advanced;
-                if (_workflowPanel == null)
+                foreach (var target in _selectedTargets)
                 {
-                    _workflowPanel = new WorkflowIntegrationPanel();
+                    EditorGUILayout.ObjectField(target, typeof(GameObject), true);
                 }
             }
 
-            EditorGUILayout.FlexibleSpace();
-            EditorGUILayout.EndHorizontal();
-        }
-
-        /// <summary>
-        /// Draw simple workflow (traditional 4-state flow)
-        /// </summary>
-        private void DrawSimpleWorkflow()
-        {
-            switch (_state)
+            if (GUILayout.Button("Sync Selected Targets from Hierarchy"))
             {
-                case WindowState.Setup:
-                    DrawSetupState();
-                    break;
-                case WindowState.Input:
-                    DrawInputState();
-                    break;
-                case WindowState.Running:
-                    DrawRunningState();
-                    break;
-                case WindowState.Results:
-                    DrawResultsState();
-                    break;
+                SyncTargetsFromSelection();
             }
         }
 
-        /// <summary>
-        /// Draw advanced workflow (Phase 7B configuration-driven flow)
-        /// </summary>
-        private void DrawAdvancedWorkflow()
+        private void DrawGenerationButton()
         {
-            if (_workflowPanel == null)
+            GUI.enabled = !_isGenerating && !string.IsNullOrEmpty(_mechanicDescription) && _selectedTargets.Count > 0;
+
+            if (GUILayout.Button("Generate Mechanic Code", GUILayout.Height(40)))
             {
-                _workflowPanel = new WorkflowIntegrationPanel();
+                GenerateCode();
             }
 
-            EditorGUILayout.LabelField("Advanced Workflow Configuration", MechanicsAssistantStyles.HeaderLabelStyle);
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-
-            EditorGUILayout.LabelField("Constraints", EditorStyles.boldLabel);
-            DrawConstraintsPanelUI();
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-            EditorGUILayout.LabelField("Step Configuration", EditorStyles.boldLabel);
-            DrawStepConfigurationUI();
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-
-            // Generate button with current constraints
-            if (GUILayout.Button("Generate with Advanced Settings", GUILayout.Height(MechanicsAssistantStyles.Sizes.ButtonHeight)))
-            {
-                // TODO: Integrate with MechanicsWorkflow API
-                EditorUtility.DisplayDialog("Advanced Workflow", "Advanced generation with custom constraints (Phase 7B integration)", "OK");
-            }
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-            EditorGUILayout.LabelField("Metrics", EditorStyles.boldLabel);
-            DrawMetricsDisplayUI();
-        }
-
-        /// <summary>
-        /// Draw constraints panel UI (cost budget, provider, skip toggles)
-        /// </summary>
-        private void DrawConstraintsPanelUI()
-        {
-            var constraints = _workflowPanel.ConstraintsPanel;
-
-            var maxCost = constraints.MaxCostCents;
-            maxCost = EditorGUILayout.IntField("Max Cost (cents):", maxCost);
-            constraints.SetMaxCostCents(maxCost);
-
-            var provider = constraints.PreferredProvider ?? "Default";
-            provider = EditorGUILayout.TextField("Preferred Provider:", provider);
-            constraints.SetPreferredProvider(provider);
-
-            var skipOptimize = constraints.SkipOptimize;
-            skipOptimize = EditorGUILayout.Toggle("Skip Optimize Step:", skipOptimize);
-            constraints.SetSkipOptimize(skipOptimize);
-
-            EditorGUILayout.HelpBox($"Budget: ${maxCost / 100.0:F2}", MessageType.Info);
-        }
-
-        /// <summary>
-        /// Draw step configuration UI (enable/disable steps)
-        /// </summary>
-        private void DrawStepConfigurationUI()
-        {
-            var stepPanel = _workflowPanel.StepPanel;
-
-            string[] steps = { "GenerateSkill", "ValidateSkill", "OptimizeSkill", "AttachSkill" };
-            foreach (var step in steps)
-            {
-                var enabled = stepPanel.IsStepEnabled(step);
-                enabled = EditorGUILayout.Toggle(step, enabled);
-                stepPanel.SetStepEnabled(step, enabled);
-            }
-
-            var order = stepPanel.GetExecutionOrder();
-            EditorGUILayout.LabelField($"Execution Order ({order.Count} steps):", EditorStyles.miniLabel);
-            foreach (var step in order)
-            {
-                EditorGUILayout.LabelField($"  • {step}", EditorStyles.miniLabel);
-            }
-        }
-
-        /// <summary>
-        /// Draw metrics display UI (costs, timing, provider usage)
-        /// </summary>
-        private void DrawMetricsDisplayUI()
-        {
-            var metrics = _workflowPanel.MetricsPanel;
-
-            EditorGUILayout.LabelField($"Total Cost: ${metrics.GetTotalCostCents() / 100.0:F2}", EditorStyles.miniLabel);
-            EditorGUILayout.LabelField($"Total Time: {metrics.GetTotalExecutionTimeMs()}ms", EditorStyles.miniLabel);
-        }
-
-        // ===== State-Specific Drawing =====
-
-        /// <summary>
-        /// Draw API setup state - configure credentials and test connection
-        /// </summary>
-        private void DrawSetupState()
-        {
-            EditorGUILayout.LabelField("Step 1: Configure API", MechanicsAssistantStyles.HeaderLabelStyle);
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-
-            EditorGUILayout.HelpBox(
-                "Configure your LLM provider credentials. Test the connection before proceeding.",
-                MessageType.Info
-            );
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-            _setupPanel.Draw();
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-            EditorGUILayout.BeginHorizontal();
-
-            if (GUILayout.Button("Save & Continue", GUILayout.Height(MechanicsAssistantStyles.Sizes.ButtonHeight)))
-            {
-                TransitionToInput();
-            }
-
-            EditorGUILayout.EndHorizontal();
-        }
-
-        /// <summary>
-        /// Draw input state - collect selection and prompt
-        /// </summary>
-        private void DrawInputState()
-        {
-            EditorGUILayout.LabelField("Step 2: Select & Describe", MechanicsAssistantStyles.HeaderLabelStyle);
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-
-            EditorGUILayout.LabelField("Selected GameObjects:", EditorStyles.boldLabel);
-            _selectionPanel.Draw();
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-
-            EditorGUILayout.LabelField("Mechanic Description:", EditorStyles.boldLabel);
-            _promptPanel.Draw();
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-            EditorGUILayout.BeginHorizontal();
-
-            // Generate button (enabled only when both panels valid)
-            bool selectionValid = CheckSelectionValid();
-            bool promptValid = _promptPanel.IsPromptValid();
-
-            GUI.enabled = selectionValid && promptValid;
-            if (GUILayout.Button("Generate Mechanic", GUILayout.Height(MechanicsAssistantStyles.Sizes.ButtonHeight)))
-            {
-                CacheUserInput();
-                TransitionToRunning();
-            }
             GUI.enabled = true;
 
-            if (GUILayout.Button("Change API Key", GUILayout.Height(MechanicsAssistantStyles.Sizes.ButtonHeight)))
+            if (_isGenerating)
             {
-                TransitionToSetup();
+                EditorGUILayout.HelpBox("Generating code...", MessageType.Info);
             }
-
-            EditorGUILayout.EndHorizontal();
         }
 
-        /// <summary>
-        /// Draw running state - show progress and poll completion
-        /// </summary>
-        private void DrawRunningState()
+        private void DrawOutputSection()
         {
-            EditorGUILayout.LabelField("Step 3: Generating Mechanic...", MechanicsAssistantStyles.HeaderLabelStyle);
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
+            GUILayout.Label("Output", EditorStyles.boldLabel);
 
-            _progressPanel.Draw();
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-
-            // Check if generation is complete
-            if (_progressPanel.IsGenerationComplete())
+            if (!string.IsNullOrEmpty(_generatedCode))
             {
-                var result = _progressPanel.GetResult();
-                if (result != null)
+                GUILayout.Label("Generated Code:");
+                EditorGUILayout.TextArea(_generatedCode, GUILayout.Height(150));
+
+                if (GUILayout.Button("Copy to Clipboard"))
                 {
-                    TransitionToResults();
+                    EditorGUIUtility.systemCopyBuffer = _generatedCode;
+                    Debug.Log("[MechanicsAssistant] Code copied to clipboard");
+                }
+            }
+
+            if (_validationErrors.Count > 0)
+            {
+                EditorGUILayout.Space(5);
+                GUILayout.Label("Validation Errors:", EditorStyles.boldLabel);
+                foreach (var error in _validationErrors)
+                {
+                    EditorGUILayout.HelpBox(error, MessageType.Error);
+                }
+            }
+
+            if (_optimizationSuggestions.Count > 0)
+            {
+                EditorGUILayout.Space(5);
+                GUILayout.Label("Optimization Suggestions:", EditorStyles.boldLabel);
+                foreach (var suggestion in _optimizationSuggestions)
+                {
+                    EditorGUILayout.HelpBox(suggestion, MessageType.Warning);
                 }
             }
         }
 
-        /// <summary>
-        /// Draw results state - show outcome and allow retry/new generation
-        /// </summary>
-        private void DrawResultsState()
+        private void SyncTargetsFromSelection()
         {
-            EditorGUILayout.LabelField("Step 4: Generation Complete", MechanicsAssistantStyles.HeaderLabelStyle);
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-
-            _resultsPanel.Draw();
-
-            EditorGUILayout.Space(MechanicsAssistantStyles.Spacing.Gap);
-            EditorGUILayout.BeginHorizontal();
-
-            if (GUILayout.Button("Generate New Mechanic", GUILayout.Height(MechanicsAssistantStyles.Sizes.ButtonHeight)))
+            _selectedTargets.Clear();
+            foreach (var obj in Selection.gameObjects)
             {
-                ClearInputState();
-                TransitionToInput();
+                _selectedTargets.Add(obj);
             }
-
-            if (GUILayout.Button("Try Again with Same Settings", GUILayout.Height(MechanicsAssistantStyles.Sizes.ButtonHeight)))
-            {
-                TransitionToRunning();
-            }
-
-            EditorGUILayout.EndHorizontal();
+            Debug.Log($"[MechanicsAssistant] Synced {_selectedTargets.Count} targets from selection");
         }
 
-        // ===== State Transitions =====
-
-        private void TransitionToSetup()
-        {
-            _state = WindowState.Setup;
-            ClearInputState();
-        }
-
-        private void TransitionToInput()
-        {
-            _state = WindowState.Input;
-        }
-
-        private void TransitionToRunning()
-        {
-            _state = WindowState.Running;
-            _isGenerationRunning = true;
-            GenerateMechanicAsync();
-        }
-
-        private void TransitionToResults()
-        {
-            _state = WindowState.Results;
-            _isGenerationRunning = false;
-            EditorApplication.update -= UpdateAsync;
-        }
-
-        // ===== Async Coordination =====
-
-        /// <summary>
-        /// Start async generation pipeline
-        /// </summary>
-        private async void GenerateMechanicAsync()
-        {
-            if (_selectedObjects.Count == 0)
-            {
-                EditorUtility.DisplayDialog("Error", "No GameObjects selected for attachment.", "OK");
-                return;
-            }
-
-            if (string.IsNullOrEmpty(_userPrompt))
-            {
-                EditorUtility.DisplayDialog("Error", "Prompt cannot be empty.", "OK");
-                return;
-            }
-
-            try
-            {
-                _currentGenerationTask = _pipeline.GenerateMechanicAsync(_selectedObjects, _userPrompt);
-
-                // Initialize progress panel with task
-                _progressPanel = new ProgressTrackingPanel(_currentGenerationTask);
-
-                // Register async update callback
-                EditorApplication.update += UpdateAsync;
-
-                // Await task completion and finalize
-                var result = await _currentGenerationTask;
-                _progressPanel.SetCurrentStep(12);  // Mark pipeline complete
-                Debug.Log($"[MechanicsAssistantWindow] Generation complete: {result.ResultStatus}");
-            }
-            catch (Exception ex)
-            {
-                Debug.LogError($"[MechanicsAssistantWindow] Generation failed: {ex.Message}");
-                _progressPanel?.AddLogMessage($"✗ Error: {ex.Message}", MechanicsAssistantStyles.Colors.ErrorRed);
-            }
-        }
-
-        /// <summary>
-        /// Async update callback - polls task completion and triggers repaints
-        /// </summary>
-        private void UpdateAsync()
-        {
-            if (_currentGenerationTask == null || !_isGenerationRunning)
-            {
-                EditorApplication.update -= UpdateAsync;
-                return;
-            }
-
-            // Task completion will be detected in DrawRunningState via IsGenerationComplete()
-            // Just trigger repaints to show progress updates
-            Repaint();
-
-            // Unregister if task is complete (final cleanup)
-            if (_currentGenerationTask.IsCompleted)
-            {
-                EditorApplication.update -= UpdateAsync;
-            }
-        }
-
-        // ===== Panel Management =====
-
-        private void InitializePanels()
+        private async void GenerateCode()
         {
             if (_pipeline == null)
             {
-                _pipeline = new MechanicGenerationPipeline();
+                InitializePipeline();
             }
 
-            if (_setupPanel == null)
+            if (_pipeline == null)
             {
-                var apiKeyManager = new ApiKeyManager();
-                _setupPanel = new ApiKeyManagerPanel(apiKeyManager);
+                Debug.LogError("[MechanicsAssistant] Pipeline failed to initialize");
+                return;
             }
 
-            if (_selectionPanel == null)
-            {
-                _selectionPanel = new SelectionDisplayPanel(GetCurrentSelection());
-            }
+            _isGenerating = true;
+            _generatedCode = "";
+            _validationErrors.Clear();
+            _optimizationSuggestions.Clear();
 
-            if (_promptPanel == null)
+            try
             {
-                _promptPanel = new PromptInputPanel();
+                var result = await _pipeline.GenerateMechanicAsync(_selectedTargets, _mechanicDescription);
+
+                if (result.ResultStatus == GenerationResult.Status.Success ||
+                    result.ResultStatus == GenerationResult.Status.PartialSuccess)
+                {
+                    _generatedCode = result.GeneratedCode ?? "No code generated";
+
+                    // Display attach results
+                    foreach (var attachResult in result.AttachResults)
+                    {
+                        if (!attachResult.Success)
+                        {
+                            _validationErrors.Add($"Failed to attach to {attachResult.Target.name}: {attachResult.ErrorMessage}");
+                        }
+                    }
+
+                    Debug.Log("[MechanicsAssistant] Code generation successful");
+                }
+                else
+                {
+                    Debug.LogError($"[MechanicsAssistant] Generation failed: {result.ErrorMessage}");
+                    _validationErrors.Add(result.ErrorMessage ?? "Unknown error");
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogError($"[MechanicsAssistant] Generation error: {ex.Message}");
+                _validationErrors.Add($"Exception: {ex.Message}");
+            }
+            finally
+            {
+                _isGenerating = false;
             }
         }
 
-        private void CacheUserInput()
+        private void Update()
         {
-            // Get selection directly from scene
-            _selectedObjects = GetCurrentSelection();
-            _userPrompt = _promptPanel.GetPromptText();
-
-            Debug.Log($"[MechanicsAssistantWindow] Cached input: {_selectedObjects.Count} objects, prompt: '{_userPrompt}'");
-        }
-
-        private void ClearInputState()
-        {
-            _selectedObjects.Clear();
-            _userPrompt = "";
-            _selectionPanel = new SelectionDisplayPanel(GetCurrentSelection());
-            _promptPanel = new PromptInputPanel();
-
-            Debug.Log("[MechanicsAssistantWindow] Cleared input state");
-        }
-
-        /// <summary>
-        /// Get currently selected GameObjects from scene
-        /// </summary>
-        private List<GameObject> GetCurrentSelection()
-        {
-            var selected = new List<GameObject>();
-            foreach (var obj in Selection.gameObjects)
+            // Keep window responsive during async operations
+            if (_isGenerating)
             {
-                selected.Add(obj);
+                Repaint();
             }
-            return selected;
-        }
-
-        /// <summary>
-        /// Check if current scene selection is valid for generation (1+ objects)
-        /// </summary>
-        private bool CheckSelectionValid()
-        {
-            return GetCurrentSelection().Count > 0;
         }
     }
 }

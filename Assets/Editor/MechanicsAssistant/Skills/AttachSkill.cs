@@ -1,6 +1,6 @@
+using System.Diagnostics;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -70,13 +70,13 @@ namespace MechanicsAssistant.Skills
                     {
                         result.Output += $" ({failureCount} failed)";
                     }
-                    Debug.Log($"[AttachSkill] {result.Output} in {sw.ElapsedMilliseconds}ms");
+                    UnityEngine.Debug.Log($"[AttachSkill] {result.Output} in {sw.ElapsedMilliseconds}ms");
                 }
                 else
                 {
                     result.ErrorMessage = $"Failed to attach to any targets";
                     result.Output = result.ErrorMessage;
-                    Debug.LogError($"[AttachSkill] {result.ErrorMessage}");
+                    UnityEngine.Debug.LogError($"[AttachSkill] {result.ErrorMessage}");
                 }
             }
             catch (Exception ex)
@@ -84,7 +84,7 @@ namespace MechanicsAssistant.Skills
                 result.Success = false;
                 result.ErrorMessage = $"Attachment failed: {ex.Message}";
                 result.Metrics["attachment_time_ms"] = sw.ElapsedMilliseconds;
-                Debug.LogError($"[AttachSkill] {result.ErrorMessage}\n{ex.StackTrace}");
+                UnityEngine.Debug.LogError($"[AttachSkill] {result.ErrorMessage}\n{ex.StackTrace}");
             }
             finally
             {
@@ -126,7 +126,7 @@ namespace MechanicsAssistant.Skills
             // Track accumulated cost
             context.AccumulatedCostCents += EstimatedCostCents;
 
-            Debug.Log($"[AttachSkill] Applied effects - {context.AttachResults.Count} results tracked");
+            UnityEngine.Debug.Log($"[AttachSkill] Applied effects - {context.AttachResults.Count} results tracked");
         }
 
         /// <summary>
@@ -153,13 +153,13 @@ namespace MechanicsAssistant.Skills
         /// <summary>
         /// Attaches the script to a GameObject (mock implementation).
         /// </summary>
-        private AttachResult AttachScriptToGameObject(GameObject target, Type scriptType, string className)
+        private MechanicsAssistant.Core.AttachResult AttachScriptToGameObject(GameObject target, Type scriptType, string className)
         {
             try
             {
                 if (target == null)
                 {
-                    return new AttachResult
+                    return new MechanicsAssistant.Core.AttachResult
                     {
                         Success = false,
                         Target = null,
@@ -171,7 +171,7 @@ namespace MechanicsAssistant.Skills
                 // Mock attachment: in Phase 7B, this will use actual assembly loading
                 var component = target.AddComponent<MonoBehaviour>();
 
-                return new AttachResult
+                return new MechanicsAssistant.Core.AttachResult
                 {
                     Success = true,
                     Target = target,
@@ -182,7 +182,7 @@ namespace MechanicsAssistant.Skills
             }
             catch (Exception ex)
             {
-                return new AttachResult
+                return new MechanicsAssistant.Core.AttachResult
                 {
                     Success = false,
                     Target = target,
@@ -197,18 +197,5 @@ namespace MechanicsAssistant.Skills
             var match = System.Text.RegularExpressions.Regex.Match(code, @"public\s+class\s+(\w+)");
             return match.Success ? match.Groups[1].Value : "GeneratedScript";
         }
-    }
-
-    /// <summary>
-    /// Result from attaching a script to a single target.
-    /// Used by BatchAttachmentOptimizer.
-    /// </summary>
-    public class AttachResult
-    {
-        public bool Success { get; set; }
-        public GameObject Target { get; set; }
-        public string ErrorMessage { get; set; }
-        public string ComponentType { get; set; }
-        public Component AttachedComponent { get; set; }
     }
 }

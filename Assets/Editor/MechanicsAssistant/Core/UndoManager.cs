@@ -81,7 +81,7 @@ namespace MechanicsAssistant.Core
                 var component = _targetObject.GetComponent(_scriptType);
                 if (component != null)
                 {
-                    Object.DestroyImmediate(component);
+                    UnityEngine.Object.DestroyImmediate(component);
                     Debug.Log($"[UndoManager] Rolled back removal of {_scriptType.Name} from {_targetObject.name}");
                 }
                 else
